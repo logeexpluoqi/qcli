@@ -54,7 +54,7 @@ static const char QCLI_CLEAR_DISP_[] = "\033[H\033[2J";
 #define QCLI_CSAP_BBAR_ "\033[5SPq"    // cursor shape blinking bar
 #define QCLI_CSAP_SBAR_ "\033[6SPq"    // cursor shape steady bar
 
-#define QCLI_ENTRY(ptr, type, member) ((type *)((char *)(ptr) - (uintptr_t)&((type *)0)->member))
+#define QCLI_ENTRY(ptr, type, member) ((type *)((char *)(ptr) - offsetof(type, member)))
 #define QCLI_ITERATOR(node, cmds)     for(node = (cmds)->next; node != (cmds); node = node->next)
 
 #ifndef QCLI_LIBC_UNDEPENDENT
@@ -68,9 +68,6 @@ static const char QCLI_CLEAR_DISP_[] = "\033[H\033[2J";
 
 static inline void *memcpy_(void *dst, const void *src, size_t sz)
 {
-    if(!dst || !src) {
-        return NULL;
-    }
     uint8_t *d = (uint8_t *)dst;
     const uint8_t *s = (const uint8_t *)src;
     while(sz--) {
@@ -81,31 +78,15 @@ static inline void *memcpy_(void *dst, const void *src, size_t sz)
 
 static size_t strlen_(const char *s)
 {
-    if(!s) {
-        return 0;
-    }
     const char *start = s;
     while(*s) {
         s++;
     }
-    return s - start;
-}
-
-static char *strcpy_(char *dest, const char *src)
-{
-    if(!dest || !src) {
-        return NULL;
-    }
-    char *org_dest = dest;
-    while((*dest++ = *src++) != '\0');
-    return org_dest;
+    return (size_t)(s - start);
 }
 
 static int strcmp_(const char *s1, const char *s2)
 {
-    if(!s1 || !s2) {
-        return -1;
-    }
     while(*s1 && *s2 && (*s1 == *s2)) {
         s1++;
         s2++;
@@ -115,9 +96,6 @@ static int strcmp_(const char *s1, const char *s2)
 
 static int strncmp_(const char *s1, const char *s2, size_t n)
 {
-    if(!s1 || !s2) {
-        return -1;
-    }
     if(n == 0) {
         return 0;
     }
@@ -251,9 +229,10 @@ static void tab_complete_(QcliCore *cli)
     }
 
     if(cnt == 1) {
-        strcpy_(cli->args, last);
-        cli->args_size = (uint16_t)strlen_(last);
-        cli->cursor_idx = (uint8_t)cli->args_size;
+        size_t len = strlen_(last);
+        memcpy_(cli->args, last, len + 1);
+        cli->args_size = (uint16_t)len;
+        cli->cursor_idx = (uint8_t)len;
         if(cli->is_disp) {
             cli->print("\r%s%s", QCLI_PREFIX_, cli->args);
         }
@@ -336,9 +315,9 @@ static inline void usage_print_(QcliCore *cli, const char *desc, int indent_col)
         size_t print_len = (remain_len > QCLI_USAGE_DISP_MAX) ? QCLI_USAGE_DISP_MAX : remain_len;
 
         if(offset == 0) {
-            cli->print("%-.*s\r\n", print_len, desc);
+            cli->print("%.*s\r\n", (int)print_len, desc);
         } else {
-            cli->print("%*s%-.*s\r\n", indent_col, "", print_len, desc + offset);
+            cli->print("%*s%.*s\r\n", indent_col, "", (int)print_len, desc + offset);
         }
 
         offset += print_len;
@@ -366,7 +345,7 @@ static int help_cb_(int argc, char **argv)
     QCLI_ITERATOR(node, &cli->cmds)
     {
         QcliCmd *cmd = QCLI_ENTRY(node, QcliCmd, node);
-        int len = strlen_(cmd->name);
+        int len = (int)strlen_(cmd->name);
         if(len > max_cmd) {
             max_cmd = len;
         }
@@ -375,8 +354,9 @@ static int help_cb_(int argc, char **argv)
     int header_len = 1 + max_cmd;
     int pad = (QCLI_USAGE_OFFSET > header_len) ? (QCLI_USAGE_OFFSET - header_len) : 1;
 
-    cli->print("  Commands%-*s   Usage \r\n", max_cmd, "");
-    cli->print(" ----------%-*s----------\r\n", max_cmd, "");
+    cli->print("  Commands%-*s   Usage \r\n"
+               " ----------%-*s----------\r\n",
+               max_cmd, "", max_cmd, "");
 
     QCLI_ITERATOR(node, &cli->cmds)
     {
@@ -431,12 +411,11 @@ static int parser_(QcliCore *cli, char *str, uint16_t len)
         if(*token == QCLI_KEY_SPACE_) {
             if(in_word) {
                 *token = '\0';
-                cli->argv[cli->argc++] = word_start;
-                in_word = 0;
-
                 if(cli->argc >= QCLI_ARGC_MAX) {
                     return QCLI_ERR_MORE;
                 }
+                cli->argv[cli->argc++] = word_start;
+                in_word = 0;
             }
         } else {
             if(!in_word) {
@@ -447,7 +426,7 @@ static int parser_(QcliCore *cli, char *str, uint16_t len)
         token++;
     }
 
-    if(in_word && word_start < end) {
+    if(in_word) {
         if(cli->argc >= QCLI_ARGC_MAX) {
             return QCLI_ERR_MORE;
         }
@@ -458,6 +437,8 @@ static int parser_(QcliCore *cli, char *str, uint16_t len)
         return QCLI_ERR_PARAM;
     }
 
+    /* ISARGV() relies on a NULL sentinel past the last argument */
+    cli->argv[cli->argc] = NULL;
     return QCLI_ERR_NONE;
 }
 
@@ -482,9 +463,12 @@ static const char *const err_msg_[] = {
     " #! parameter error !\r\n",      /* QCLI_ERR_PARAM    */
     " #! parameter less !\r\n",       /* QCLI_ERR_LESS     */
     " #! parameter more !\r\n",       /* QCLI_ERR_MORE     */
-    " #! parameter type error !\r\n", /* QCLI_ERR_TYPE    */
+    " #! parameter type error !\r\n", /* QCLI_ERR_TYPE     */
     " #! unknown parameter !\r\n",    /* QCLI_ERR_UNK      */
     " #! command not found !\r\n",    /* QCLI_ERR_NOTFOUND */
+    " #! input buffer full !\r\n",    /* QCLI_ERR_BUF      */
+    " #! null pointer !\r\n",         /* QCLI_ERR_NULL     */
+    " #! command exists !\r\n",       /* QCLI_ERR_EXIST    */
 };
 
 static inline void err_info_(QcliCore *cli, int result)
@@ -538,6 +522,7 @@ int qcli_init(QcliCore *cli, QcliPrint print)
     cli->echo_hook = NULL;
     cli->is_echo = false;
     cli->is_disp = true;
+    cli->last_cr = false;
     cli->special_key = 0;
     cli_reset_buffer_(cli);
     qcli_add(cli, &cli->help_, "?", help_cb_, "show command list");
@@ -577,12 +562,12 @@ int qcli_add(QcliCore *cli, QcliCmd *cmd, const char *name, QcmdCallback cb, con
     if(strlen_(name) > QCLI_LINE_MAX) {
         return QCLI_ERR_PARAM;
     }
+    if(cmd_find_in_list_(&cli->cmds, name)) {
+        return QCLI_ERR_EXIST;
+    }
     cmd->name = name;
     cmd->cb = cb;
     cmd->desc = desc;
-    if(cmd_find_in_list_(&cli->cmds, cmd->name)) {
-        return QCLI_ERR_EXIST;
-    }
     list_insert_(&cli->cmds, &cmd->node);
     return QCLI_ERR_NONE;
 }
@@ -697,22 +682,39 @@ static void special_key_(QcliCore *cli, char c)
     cli->special_key = 0;
 }
 
-/* Consume escape-sequence bytes. Returns true when the byte was part of one. */
+/* Consume escape-sequence bytes. Returns true when the byte was part of one.
+ *
+ * States: 0 idle, 1 after ESC, 2 Windows 0xe0 scan-code prefix, 3 CSI/SS3 body.
+ * State 3 swallows parameter bytes (digits, ';') until a final byte in
+ * 0x40..0x7e, so sequences such as ESC [ 3 ~ (Delete) cannot leak '~' into
+ * the edit buffer. */
 static bool x_special_keys_(QcliCore *cli, char c)
 {
-    if(cli->special_key > 0) {
-        if(cli->special_key == 1 && c == '\x5b') {
-            cli->special_key = 2;
-        } else if(cli->special_key == 2) {
-            special_key_(cli, c);
+    uint8_t uc = (uint8_t)c;
+
+    if(cli->special_key == 1) {
+        if(c == '[' || c == 'O') {
+            cli->special_key = 3;
         } else {
             cli->special_key = 0;
         }
         return true;
     }
 
+    if(cli->special_key == 2) {
+        special_key_(cli, c);
+        return true;
+    }
+
+    if(cli->special_key == 3) {
+        if(uc >= 0x40 && uc <= 0x7e) {
+            special_key_(cli, c);
+        }
+        return true;
+    }
+
 #ifdef _WIN32
-    if(c == '\xe0') {
+    if(uc == 0xe0) {
         cli->special_key = 2;
         return true;
     }
@@ -775,10 +777,16 @@ static int x_enter_(QcliCore *cli)
         }
     }
 
-    if(parser_(cli, cli->args, cli->args_size) != 0) {
+    int parse_ret = parser_(cli, cli->args, cli->args_size);
+    if(parse_ret != QCLI_ERR_NONE) {
         cli_reset_buffer_(cli);
         if(cli->is_disp) {
-            cli->print(" #! parse error !\r\n%s", QCLI_PREFIX_);
+            if(parse_ret == QCLI_ERR_MORE) {
+                err_info_(cli, parse_ret);
+            } else {
+                cli->print(" #! parse error !\r\n");
+            }
+            cli->print("%s", QCLI_PREFIX_);
         }
         return 0;
     }
@@ -832,6 +840,9 @@ int qcli_exec(QcliCore *cli, char c)
         return QCLI_ERR_NULL;
     }
 
+    bool last_cr = cli->last_cr;
+    cli->last_cr = false;
+
     if(x_special_keys_(cli, c)) {
         return QCLI_ERR_NONE;
     }
@@ -841,11 +852,15 @@ int qcli_exec(QcliCore *cli, char c)
     case QCLI_KEY_DEL_:
         return x_delete_(cli);
     case QCLI_KEY_ENTER_:
+        cli->last_cr = true;
         return x_enter_(cli);
     case QCLI_KEY_LF_:
-        /* CRLF terminals send "\r\n": the LF after an executed line is
-         * dropped, while a lone LF still acts as Enter. */
-        return cli->args_size ? x_enter_(cli) : QCLI_ERR_NONE;
+        /* CRLF terminals send "\r\n": the LF after a CR is dropped, while a
+         * lone LF still acts as Enter (even on an empty line). */
+        if(last_cr) {
+            return QCLI_ERR_NONE;
+        }
+        return x_enter_(cli);
     case QCLI_KEY_TAB_:
         return x_tab_(cli);
     default:
@@ -864,19 +879,20 @@ int qcli_xstr(QcliCore *cli, char *str)
         return QCLI_ERR_NULL;
     }
 
-    const uint16_t len = strlen_(str);
+    size_t len = strlen_(str);
     if(len > QCLI_LINE_MAX) {
         return QCLI_ERR_BUF;
     }
 
     memcpy_(cli->args, str, len);
     cli->args[len] = '\0';
-    cli->args_size = len;
+    cli->args_size = (uint16_t)len;
     cli->cursor_idx = (uint8_t)len;
 
-    if(parser_(cli, cli->args, len) != QCLI_ERR_NONE) {
+    int parse_ret = parser_(cli, cli->args, (uint16_t)len);
+    if(parse_ret != QCLI_ERR_NONE) {
         cli_reset_buffer_(cli);
-        return QCLI_ERR_PARAM;
+        return parse_ret;
     }
 
     QcliCmd *cmd = cmd_find_in_list_(&cli->cmds, cli->argv[0]);
@@ -902,7 +918,7 @@ QcliCmd *qcli_find(QcliCore *cli, const char *name)
 
 int qcli_args_trick(int argc, char **argv, const QcliTable *table, size_t table_size)
 {
-    if(!table || argc < 2) {
+    if(!table || !argv || argc < 2 || !argv[1]) {
         return QCLI_ERR_PARAM;
     }
 
@@ -910,7 +926,13 @@ int qcli_args_trick(int argc, char **argv, const QcliTable *table, size_t table_
 
     argc -= 1;
     for(size_t i = 0; i < n; i++) {
+        if(!table[i].name) {
+            continue;
+        }
         if(strcmp_(table[i].name, argv[1]) == 0) {
+            if(!table[i].cb) {
+                return QCLI_ERR_PARAM;
+            }
             return table[i].cb(argc, argv + 1);
         }
     }

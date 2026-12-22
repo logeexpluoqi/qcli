@@ -22,7 +22,13 @@ private:
     };
 
 public:
-    inline static std::vector<Cmd> cmd_list;
+    /* Function-local static avoids static initialization order issues with
+     * CMD_REGIST/CMD_SUB_REGIST objects in other translation units. */
+    static std::vector<Cmd> &cmd_list()
+    {
+        static std::vector<Cmd> list;
+        return list;
+    }
     inline static QShell *cli{ nullptr };
     static int init(QShell &inst)
     {
@@ -34,13 +40,13 @@ public:
             return -1;
         }
         cli = &inst;
-        for(auto &cmd : cmd_list) {
+        for(auto &cmd : cmd_list()) {
             if(cmd.parent.empty()) {
                 inst.cmd_add(cmd.name.c_str(), cmd.cb, cmd.help.c_str());
             }
         }
 
-        for(auto &cmd : cmd_list) {
+        for(auto &cmd : cmd_list()) {
             if(!cmd.parent.empty()) {
                 inst.cmd_sub_add(cmd.parent.c_str(), cmd.name.c_str(), cmd.cb, cmd.help.c_str());
             }
@@ -50,11 +56,11 @@ public:
         return 0;
     }
 
-    CmdMgr(std::string name, Callback cb, std::string help) { cmd_list.push_back({ "", name, cb, help }); }
+    CmdMgr(std::string name, Callback cb, std::string help) { cmd_list().push_back({ "", name, cb, help }); }
 
     CmdMgr(std::string parent, std::string name, Callback cb, std::string help)
     {
-        cmd_list.push_back({ parent, name, cb, help });
+        cmd_list().push_back({ parent, name, cb, help });
     }
 };
 
@@ -75,7 +81,7 @@ using CmdTable = QShell::ArgsTable;
     if(CmdMgr::cli == nullptr) {                                               \
         return -1;                                                             \
     }                                                                          \
-    if(ISARGV(1, ?) && ISARGC(2)) {                                            \
+    if(ISARGC(2) && ISARGV(1, ?)) {                                            \
         return CmdMgr::cli->args_help(argv[0], table, sizeof(table));          \
     } else {                                                                   \
         return CmdMgr::cli->args_exec(argc, argv, table, sizeof(table));       \

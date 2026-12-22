@@ -130,6 +130,7 @@ typedef struct {
     uint8_t special_key;           /**< Escape-sequence decode state. */
     bool is_echo;                  /**< Caller echoes input itself. */
     bool is_disp;                  /**< Library may print to the terminal. */
+    bool last_cr;                  /**< Previous byte was CR (for CRLF pairing). */
     uint16_t args_size;            /**< Valid bytes in args, excluding NUL. */
     int argc;                      /**< Arguments in argv after parsing. */
     QcliPrint print;               /**< Output sink, set by qcli_init(). */

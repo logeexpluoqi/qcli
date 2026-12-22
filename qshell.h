@@ -37,6 +37,10 @@ public:
     using Hook = std::function<void()>;
     QShell(QcliPrint print, GetChFunc getch);
     QShell() = default;
+    QShell(const QShell &) = delete;
+    QShell &operator=(const QShell &) = delete;
+    QShell(QShell &&) = delete;
+    QShell &operator=(QShell &&) = delete;
     // Destructor for QShell, cleans up resources
     ~QShell();
 
@@ -76,7 +80,7 @@ public:
 
     int print(const char *fmt, ...);
 
-    int xstr(std::string str);
+    int xstr(const std::string &str);
 
     void exec();
 
@@ -91,13 +95,13 @@ private:
     Hook on_exit;
 
     // Thread object for running the shell
-    std::thread thr;
+    std::jthread thr;
     std::atomic<bool> is_exit{ false };
 
     // CLI object for handling command line interface operations
     QcliCore cli;
 
-    std::vector<uintptr_t> cmds_addr;
+    std::vector<QcliCmd *> cmds_addr;
 
     // Dynamically registered subcommands, keyed by parent command name.
     struct SubCmd {
@@ -108,7 +112,7 @@ private:
     std::unordered_map<std::string, std::vector<SubCmd>> sub_cmds;
 
     // Function pointer to the get character function
-    GetChFunc getch;
+    GetChFunc getch = nullptr;
 };
 
 #endif
